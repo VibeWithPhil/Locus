@@ -2836,6 +2836,30 @@ fn format_request_history_item(out: &mut String, item: &serde_json::Value) {
     }
 }
 
+#[tauri::command]
+pub async fn set_chat_mode(
+    session_id: String,
+    mode: String,
+    store: State<'_, Arc<SessionStore>>,
+) -> Result<(), AppError> {
+    let parsed = crate::agent::chat_mode::ChatMode::parse(&mode)
+        .ok_or_else(|| AppError::from(format!("invalid chat mode: {}", mode)))?;
+    store
+        .set_chat_mode(&session_id, Some(parsed))
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn set_bypass_permissions(
+    session_id: String,
+    enabled: bool,
+    store: State<'_, Arc<SessionStore>>,
+) -> Result<(), AppError> {
+    store
+        .set_bypass_permissions(&session_id, Some(enabled))
+        .map_err(Into::into)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3422,6 +3446,12 @@ mod tests {
         assert!(markdown.contains("\"promptSuffix\": \"empty\""));
         assert!(markdown.contains("\"contextTokens\": \"empty\""));
         assert!(markdown.contains("\"contextLimit\": \"empty\""));
+    }
+
+    #[test]
+    fn set_chat_mode_rejects_invalid_string() {
+        // Pure-logic check: the parse step rejects nonsense before touching the store.
+        assert!(crate::agent::chat_mode::ChatMode::parse("not_a_mode").is_none());
     }
 }
 

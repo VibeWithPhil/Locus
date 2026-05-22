@@ -831,6 +831,8 @@ pub fn run() {
             commands::archive_session,
             commands::unarchive_session,
             commands::delete_session,
+            commands::set_chat_mode,
+            commands::set_bypass_permissions,
             commands::get_session_usage,
             commands::get_session_active_run,
             commands::list_session_events,
