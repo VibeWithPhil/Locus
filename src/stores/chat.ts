@@ -981,7 +981,7 @@ export const useChatStore = defineStore("chat", () => {
 
   /** Append an ephemeral system_notice to the active-session message list.
    *  Notices use an i18n key in `content` and optional placeholder values in
-   *  `noticeParams`; the chat renderer (Task 12) interprets that pair. */
+   *  `noticeParams`; the chat renderer interprets that pair. */
   function appendSystemNotice(
     contentKey: string,
     noticeParams: Record<string, string> | null = null,
@@ -993,6 +993,15 @@ export const useChatStore = defineStore("chat", () => {
       noticeParams,
       createdAt: Date.now() / 1000,
     });
+  }
+
+  /** Stamps a user/assistant message with the active session's effective chat
+   *  mode if it hasn't already been stamped. Tool results and system_notice
+   *  rows render without a colored border, so we skip them. */
+  function stampMessageMode(message: ChatMessage): ChatMessage {
+    if (message.mode != null) return message;
+    if (message.role !== "user" && message.role !== "assistant") return message;
+    return { ...message, mode: effectiveChatMode.value };
   }
 
   /** Loads the workspace's default chat mode from the backend. Safe to call
@@ -1288,7 +1297,10 @@ export const useChatStore = defineStore("chat", () => {
         break;
       }
       case "pushMessage":
-        messages.value = replaceMessageById(messages.value, m.message);
+        messages.value = replaceMessageById(
+          messages.value,
+          stampMessageMode(m.message),
+        );
         if (m.message.role === "assistant") {
           logToolCollapseTrace("chat-store", "pushMessage", {
             messageId: m.message.id,
@@ -1299,10 +1311,16 @@ export const useChatStore = defineStore("chat", () => {
         }
         break;
       case "upsertMessage":
-        messages.value = replaceMessageById(messages.value, m.message);
+        messages.value = replaceMessageById(
+          messages.value,
+          stampMessageMode(m.message),
+        );
         break;
       case "upsertUserMessage":
-        messages.value = mergeUserMessage(messages.value, m.message);
+        messages.value = mergeUserMessage(
+          messages.value,
+          stampMessageMode(m.message),
+        );
         break;
       case "replaceMessages":
         messages.value = hydrateMessages(m.messages);
@@ -2174,6 +2192,7 @@ export const useChatStore = defineStore("chat", () => {
       assetRefs: assetRefs.length > 0 ? assetRefs : undefined,
       thinkingSignature: userIntentSignature,
       intentMeta: userIntent,
+      mode: effectiveChatMode.value,
     });
     resetStreamRuntimeState();
     isStreaming.value = true;

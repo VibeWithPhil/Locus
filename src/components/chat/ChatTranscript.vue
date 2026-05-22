@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, useSlots, watch } from "vue";
 import { FileText } from "lucide";
-import type { AssetRefAttachment, AssistantRenderPart, ChatMessage, ImageAttachment, ToolCallDisplay, ToolCallInfo, UserIntentMeta } from "../../types";
+import type { AssetRefAttachment, AssistantRenderPart, ChatMessage, ChatMode, ImageAttachment, ToolCallDisplay, ToolCallInfo, UserIntentMeta } from "../../types";
+import { CHAT_MODES } from "../../types";
 import { t } from "../../i18n";
 import {
   collectPendingContinuationToolSegmentItemIds,
@@ -58,7 +59,9 @@ type UserContentMode = "plain" | "asset";
 
 interface MessageGroup {
   id: string;
-  role: "user" | "assistant";
+  // "system_notice" groups always contain a single item and render as a
+  // compact centered banner instead of a normal message bubble.
+  role: "user" | "assistant" | "system_notice";
   items: MessageRenderItem[];
 }
 
@@ -982,6 +985,12 @@ function buildGroupedMessages(hiddenToolCallMatchState: ToolCallMatchState): Mes
     };
     order += 1;
     flatItems.push(renderItem);
+    // system_notice rows are always their own group — never coalesced with
+    // adjacent user/assistant turns or with each other.
+    if (msg.role === "system_notice") {
+      groups.push({ id: msg.id, role: "system_notice", items: [renderItem] });
+      continue;
+    }
     const last = groups[groups.length - 1];
     const isHandoff = isCompactHandoffMessage(msg);
     const lastIsHandoff = !!last?.items.some((item) => isCompactHandoffMessage(item.message));
@@ -1354,8 +1363,11 @@ watch(
 
 const isStreamingContinuation = computed(() => {
   const groups = groupedMessages.value;
+  const lastRole = groups.length > 0 ? groups[groups.length - 1].role : null;
   return shouldShowAssistantContinuation(
-    groups.length > 0 ? groups[groups.length - 1].role : null,
+    // system_notice rows are decorative and never start an assistant
+    // continuation — treat them like "no last group".
+    lastRole === "system_notice" ? null : lastRole,
     hasTransientAssistantMessage.value,
   );
 });
@@ -1376,9 +1388,10 @@ const pendingContinuationToolItemIds = computed(() => {
         }))
       : [];
 
+  const lastRole = lastGroup?.role ?? null;
   return collectPendingContinuationToolSegmentItemIds({
     isStreaming: props.isStreaming,
-    lastGroupRole: lastGroup?.role ?? null,
+    lastGroupRole: lastRole === "system_notice" ? null : lastRole,
     hasTransientAssistantMessage: hasTransientAssistantMessage.value,
     segments,
   });
@@ -2180,6 +2193,48 @@ function isCompactMarkerGroup(group: MessageGroup) {
   return group.items.length > 0 && group.items.every((item) => isCompactHandoffMessage(item.message));
 }
 
+function isSystemNoticeGroup(group: MessageGroup) {
+  return group.role === "system_notice";
+}
+
+/** Looks up the color token for a ChatMode entry. Returns `null` when the
+ *  message has no stamped mode so the caller can opt out of the border
+ *  entirely. */
+function modeColor(mode: ChatMode | undefined | null): string | null {
+  if (!mode) return null;
+  return CHAT_MODES.find((m) => m.id === mode)?.color ?? null;
+}
+
+/** Inline style applied to user/assistant message rows. Older messages
+ *  without a `mode` stamp render with no border so we don't paint a stripe
+ *  on legacy history. */
+function messageBorderStyle(message: ChatMessage): Record<string, string> {
+  const color = modeColor(message.mode);
+  if (!color) {
+    return { borderLeftWidth: "0", borderLeftStyle: "solid", borderLeftColor: "transparent" };
+  }
+  return {
+    borderLeftWidth: "2px",
+    borderLeftStyle: "solid",
+    borderLeftColor: color,
+  };
+}
+
+/** Resolves a system_notice message to its localized display text. Performs
+ *  named-placeholder interpolation locally because i18n#t() only supports
+ *  positional {0}/{1} substitution. The special "mode" param is mapped to
+ *  the localized mode label so notices like `chat.mode.switched` show
+ *  "Plan" / "规划" instead of the raw "plan" id. */
+function renderSystemNotice(message: ChatMessage): string {
+  let out = t(message.content);
+  if (!message.noticeParams) return out;
+  for (const [key, value] of Object.entries(message.noticeParams)) {
+    const display = key === "mode" ? t(`chat.mode.${value}.label`) : value;
+    out = out.split(`{${key}}`).join(display);
+  }
+  return out;
+}
+
 function shouldRightAlignUserMessageGroup(group: Pick<MessageGroup, "role">) {
   return props.variant === "session" && displaySettings.rightAlignUserMessages && group.role === "user";
 }
@@ -2256,7 +2311,16 @@ function openImage(src: string) {
           :key="group.id"
         >
           <div
-            v-if="isCompactMarkerGroup(group)"
+            v-if="isSystemNoticeGroup(group)"
+            class="chat-transcript-system-notice"
+            :data-scroll-anchor-id="group.items[0]?.id"
+            :title="group.items[0]?.message.content"
+          >
+            {{ renderSystemNotice(group.items[0]!.message) }}
+          </div>
+
+          <div
+            v-else-if="isCompactMarkerGroup(group)"
             class="chat-transcript-compact-marker"
             :class="`is-${variant}`"
             :data-scroll-anchor-id="group.items[0]?.id"
@@ -2279,6 +2343,7 @@ function openImage(src: string) {
               'user-align-right': shouldRightAlignUserMessageGroup(group),
             },
           ]"
+          :style="messageBorderStyle(group.items[0]!.message)"
           >
           <div class="chat-transcript-message-role" :class="`is-${variant}`">
             {{ messageGroupLabel(group) }}
@@ -2731,6 +2796,16 @@ function openImage(src: string) {
 
 .chat-transcript-message.is-session.compact-handoff + .chat-transcript-message.is-session.user {
   border-top-color: color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+
+.chat-transcript-system-notice {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  font-style: italic;
+  opacity: 0.85;
+  user-select: none;
 }
 
 .chat-transcript-compact-marker {

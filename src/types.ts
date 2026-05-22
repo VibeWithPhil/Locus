@@ -170,6 +170,11 @@ export interface ChatMessage {
   renderParts?: AssistantRenderPart[];
   /** Optional structured params used when `role === "system_notice"` to feed an i18n placeholder. */
   noticeParams?: Record<string, string> | null;
+  /** Chat mode active when this message was created. Front-end only — used to
+   *  render a per-message colored left border so users can see at a glance
+   *  which mode produced each turn. Stamped client-side; not persisted on the
+   *  backend. */
+  mode?: ChatMode | null;
 }
 
 export interface PendingSessionInput {
