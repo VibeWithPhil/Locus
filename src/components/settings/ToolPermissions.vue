@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { t } from "../../i18n";
 import BaseSegmented from "../ui/BaseSegmented.vue";
+import { CHAT_MODES, type ChatMode } from "../../types";
 
 type ToolMode = "auto" | "ask";
 type FileBoundaryMode = "all" | "workspace";
@@ -21,6 +22,9 @@ const props = defineProps<{
   fileWorkspaceBoundaryEnabled: boolean;
   fileWorkspaceBoundaryReady: boolean;
   fileWorkspaceBoundaryBusy: boolean;
+  defaultChatMode: ChatMode;
+  defaultChatModeReady: boolean;
+  defaultChatModeBusy: boolean;
   permSaveMsg: string;
 }>();
 
@@ -28,7 +32,16 @@ const emit = defineEmits<{
   setGlobalPermissionMode: [mode: ToolMode];
   setPermission: [name: string, mode: ToolMode];
   setFileWorkspaceBoundary: [value: boolean];
+  setDefaultChatMode: [mode: ChatMode];
 }>();
+
+const chatModeOptions = computed(() =>
+  CHAT_MODES.map((mode) => ({
+    value: mode.id,
+    label: t(mode.labelKey),
+    disabled: !props.defaultChatModeReady || props.defaultChatModeBusy,
+  })),
+);
 
 const permissionOptions = [
   { value: "auto", label: "Auto" },
@@ -161,6 +174,31 @@ function setFileBoundaryMode(mode: string) {
               :options="[...permissionOptions]"
               @update:model-value="emit('setGlobalPermissionMode', $event as ToolMode)"
             />
+          </div>
+        </div>
+      </div>
+
+      <div class="perm-panel">
+        <div class="perm-panel-heading">
+          <div class="perm-panel-title">{{ t("settings.agentBehavior.defaultChatMode") }}</div>
+          <div class="perm-panel-desc">{{ t("settings.agentBehavior.defaultChatModeDesc") }}</div>
+        </div>
+
+        <div class="perm-row perm-simple-row">
+          <div class="perm-info">
+            <span class="perm-name perm-text-name">{{ t("settings.agentBehavior.defaultChatMode") }}</span>
+          </div>
+
+          <div class="perm-control perm-chat-mode-control">
+            <BaseSegmented
+              v-if="defaultChatModeReady"
+              size="sm"
+              :model-value="defaultChatMode"
+              :options="chatModeOptions"
+              :aria-label="t('settings.agentBehavior.defaultChatMode')"
+              @update:model-value="emit('setDefaultChatMode', $event as ChatMode)"
+            />
+            <span v-else class="perm-segmented-placeholder" aria-hidden="true" />
           </div>
         </div>
       </div>
@@ -354,6 +392,12 @@ function setFileBoundaryMode(mode: string) {
 
 .perm-boundary-control {
   width: 132px;
+}
+
+.perm-chat-mode-control {
+  /* Fits four mode chips (Plan / Research / Implement / Debug); narrower
+   * than the per-tool control which holds only two segments. */
+  width: 280px;
 }
 
 @media (max-width: 860px) {

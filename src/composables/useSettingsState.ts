@@ -37,12 +37,17 @@ import {
   saveToolPermissions as serviceSaveToolPermissions,
 } from "../services/permissions";
 import {
+  getDefaultChatMode as serviceGetDefaultChatMode,
+  setDefaultChatMode as serviceSetDefaultChatMode,
+} from "../services/chatMode";
+import {
   customEndpointTestStatusForReply,
   normalizeCustomEndpointTestErrorMessage,
 } from "../services/customEndpointTestResult";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { normalizeAppError } from "../services/errors";
 import { useNotificationStore } from "../stores/notification";
+import { useChatStore } from "../stores/chat";
 import type {
   ModelDefaults,
   CustomEndpoint,
@@ -51,6 +56,7 @@ import type {
   ReasoningParamFormat,
   CodexTransportMode,
   CodexModelConfig,
+  ChatMode,
 } from "../types";
 import { t } from "../i18n";
 import { filterVisibleProviders } from "../config/providerVisibility";
@@ -822,6 +828,51 @@ export function useSettingsState(emit: SettingsEmit) {
     }
   }
 
+  // ── Default chat mode (workspace-level) ─────────────────────────────
+  const defaultChatMode = ref<ChatMode>("implement");
+  const defaultChatModeReady = ref(false);
+  const defaultChatModeBusy = ref(false);
+
+  async function loadDefaultChatMode() {
+    try {
+      defaultChatMode.value = await serviceGetDefaultChatMode();
+    } catch {
+      defaultChatMode.value = "implement";
+    } finally {
+      defaultChatModeReady.value = true;
+    }
+  }
+
+  async function setDefaultChatModeValue(value: ChatMode) {
+    if (defaultChatModeBusy.value) return;
+    const previous = defaultChatMode.value;
+    if (previous === value) return;
+    defaultChatMode.value = value;
+    defaultChatModeBusy.value = true;
+    try {
+      await serviceSetDefaultChatMode(value);
+      // Mirror into the chat store so freshly-created sessions inherit the
+      // new workspace default without a restart.
+      void useChatStore().loadDefaultChatMode();
+      permSaveMsg.value = t("settings.perms.saved");
+      if (permSaveTimer) clearTimeout(permSaveTimer);
+      permSaveTimer = setTimeout(() => {
+        permSaveMsg.value = "";
+        permSaveTimer = null;
+      }, 2000);
+    } catch (e) {
+      defaultChatMode.value = previous;
+      const err = normalizeAppError(e);
+      useNotificationStore().addNotice(
+        "error",
+        t("settings.perms.saveFailed", err.message),
+        { code: err.code, operation: "setDefaultChatMode" },
+      );
+    } finally {
+      defaultChatModeBusy.value = false;
+    }
+  }
+
   async function setToolPermission(name: string, mode: "auto" | "ask") {
     const previousPermissions = toolPermissions.value;
     const previousMode = getToolMode(name);
@@ -1118,6 +1169,7 @@ export function useSettingsState(emit: SettingsEmit) {
       await loadToolPermissions();
     }
     await loadFileToolWorkspaceBoundary();
+    await loadDefaultChatMode();
 
     if (cachedEndpoints) customEndpoints.value = cachedEndpoints.map(normalizeCustomEndpoint);
     else await loadCustomEndpoints();
@@ -1201,10 +1253,15 @@ export function useSettingsState(emit: SettingsEmit) {
     fileToolWorkspaceBoundary,
     fileToolWorkspaceBoundaryReady,
     fileToolWorkspaceBoundaryBusy,
+    defaultChatMode,
+    defaultChatModeReady,
+    defaultChatModeBusy,
     loadToolPermissions,
     loadFileToolWorkspaceBoundary,
+    loadDefaultChatMode,
     setToolPermission,
     setFileToolWorkspaceBoundaryEnabled,
+    setDefaultChatMode: setDefaultChatModeValue,
     toggleToolPermission,
     saveToolPermissions,
     getToolMode,

@@ -50,7 +50,8 @@ const {
   modelDefaults, modelSaveMsg, saveModelDefaults,
   permSaveMsg, toolList, approvalBehaviorList, toolPermissions,
   fileToolWorkspaceBoundary, fileToolWorkspaceBoundaryReady, fileToolWorkspaceBoundaryBusy,
-  setToolPermission, setFileToolWorkspaceBoundaryEnabled,
+  defaultChatMode, defaultChatModeReady, defaultChatModeBusy,
+  setToolPermission, setFileToolWorkspaceBoundaryEnabled, setDefaultChatMode,
   customEndpoints, editingEndpoint, isAddingEndpoint, customEndpointSaving, testStatus, testResult,
   startAddEndpoint, startEditEndpoint, cancelEditEndpoint, saveEndpoint, deleteEndpoint, testEndpoint,
 } = useSettingsState(emit);
@@ -257,10 +258,14 @@ watch(
           :file-workspace-boundary-enabled="fileToolWorkspaceBoundary"
           :file-workspace-boundary-ready="fileToolWorkspaceBoundaryReady"
           :file-workspace-boundary-busy="fileToolWorkspaceBoundaryBusy"
+          :default-chat-mode="defaultChatMode"
+          :default-chat-mode-ready="defaultChatModeReady"
+          :default-chat-mode-busy="defaultChatModeBusy"
           :perm-save-msg="permSaveMsg"
           @set-global-permission-mode="chatStore.setToolPermissionMode"
           @set-permission="setToolPermission"
           @set-file-workspace-boundary="setFileToolWorkspaceBoundaryEnabled"
+          @set-default-chat-mode="setDefaultChatMode"
         />
       </template>
 
