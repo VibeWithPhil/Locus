@@ -5132,7 +5132,9 @@ impl AgentInstance {
         let messages = store.get_messages_for_prompt(&self.session_id)?;
         let prepared_messages = compact::prepare_messages_for_llm(&messages);
         self.seed_loaded_tools_from_history(&messages).await;
-        let request_tools = self.build_request_tool_names().await;
+        let chat_mode = Self::resolve_session_chat_mode(store, &self.session_id);
+        let request_tools =
+            Self::filter_tools_by_chat_mode(self.build_request_tool_names().await, chat_mode);
         let api_tools = self.build_api_tools(&request_tools).await;
         Ok(compact::estimate_request_tokens(
             system_parts,
@@ -6050,6 +6052,7 @@ impl AgentInstance {
 
         if initial_mode == "compact" {
             let prompt_parts = self.build_system_prompt_parts().await;
+            let chat_mode = Self::resolve_session_chat_mode(store, &self.session_id);
             let system_parts: Vec<&str> = {
                 let mut parts = vec![prompt_parts.base_prompt.as_str()];
                 if !prompt_parts.rules_prompt.is_empty() {
@@ -6057,6 +6060,9 @@ impl AgentInstance {
                 }
                 if !prompt_parts.knowledge_prompt.is_empty() {
                     parts.push(prompt_parts.knowledge_prompt.as_str());
+                }
+                if let Some(mode) = chat_mode {
+                    parts.push(mode.system_prompt_fragment());
                 }
                 parts
             };
@@ -6068,7 +6074,8 @@ impl AgentInstance {
             let messages = store.get_messages_for_prompt(&self.session_id)?;
             let prepared_messages = compact::prepare_messages_for_llm(&messages);
             self.seed_loaded_tools_from_history(&messages).await;
-            let request_tools = self.build_request_tool_names().await;
+            let request_tools =
+                Self::filter_tools_by_chat_mode(self.build_request_tool_names().await, chat_mode);
             let api_tools = self.build_api_tools(&request_tools).await;
             let estimated_input_tokens =
                 compact::estimate_request_tokens(&system_parts, &prepared_messages, &api_tools);
@@ -6246,6 +6253,7 @@ impl AgentInstance {
                 current_prompt_prefix,
                 user_prompt_suffix.as_deref(),
             );
+            let chat_mode = Self::resolve_session_chat_mode(store, &self.session_id);
             let system_prompt = {
                 let mut parts = vec![prompt_parts.base_prompt.as_str()];
                 if !prompt_parts.rules_prompt.is_empty() {
@@ -6253,6 +6261,9 @@ impl AgentInstance {
                 }
                 if !prompt_parts.knowledge_prompt.is_empty() {
                     parts.push(prompt_parts.knowledge_prompt.as_str());
+                }
+                if let Some(mode) = chat_mode {
+                    parts.push(mode.system_prompt_fragment());
                 }
                 parts.join("\n\n")
             };
@@ -6269,9 +6280,11 @@ impl AgentInstance {
                 .await;
         }
 
-        // Filter tools based on gating config
+        // Filter tools based on gating config (plus the active chat mode, if any).
         let api_tools_started_at = Instant::now();
-        let request_tools = self.build_request_tool_names().await;
+        let chat_mode = Self::resolve_session_chat_mode(store, &self.session_id);
+        let request_tools =
+            Self::filter_tools_by_chat_mode(self.build_request_tool_names().await, chat_mode);
         let api_tools = self.build_api_tools(&request_tools).await;
         eprintln!(
             "[Agent {}] api tools ready: session={} run={} elapsed_ms={} native_lazy={} request_tools={} api_tools={}",
@@ -6347,6 +6360,7 @@ impl AgentInstance {
             let session_id = self.session_id.clone();
             let handle = app_handle.clone();
             let parent_tc = self.parent_tool_call.clone();
+            let chat_mode = Self::resolve_session_chat_mode(store, &self.session_id);
             let system_parts: Vec<&str> = {
                 let mut parts = vec![prompt_parts.base_prompt.as_str()];
                 if !prompt_parts.rules_prompt.is_empty() {
@@ -6354,6 +6368,9 @@ impl AgentInstance {
                 }
                 if !prompt_parts.knowledge_prompt.is_empty() {
                     parts.push(prompt_parts.knowledge_prompt.as_str());
+                }
+                if let Some(mode) = chat_mode {
+                    parts.push(mode.system_prompt_fragment());
                 }
                 parts
             };
@@ -6363,7 +6380,8 @@ impl AgentInstance {
                 model_context_limit(&self.effective_model)
             };
             let prepared_messages = compact::prepare_messages_for_llm(&messages);
-            let request_tools = self.build_request_tool_names().await;
+            let request_tools =
+                Self::filter_tools_by_chat_mode(self.build_request_tool_names().await, chat_mode);
             let api_tools = self.build_api_tools(&request_tools).await;
             let estimated_input_tokens =
                 compact::estimate_request_tokens(&system_parts, &prepared_messages, &api_tools);
@@ -7727,11 +7745,70 @@ impl AgentInstance {
         }
     }
 
+    /// Returns the per-session `ChatMode` override, or `None` if the session
+    /// has no mode set (legacy sessions or freshly-created sessions).
+    fn resolve_session_chat_mode(
+        store: &SessionStore,
+        session_id: &str,
+    ) -> Option<crate::agent::chat_mode::ChatMode> {
+        match store.get_session_chat_mode_and_bypass(session_id) {
+            Ok((mode, _)) => mode,
+            Err(error) => {
+                eprintln!(
+                    "[Agent] failed to load session chat mode for {}: {}",
+                    session_id, error
+                );
+                None
+            }
+        }
+    }
+
+    /// Filters the per-turn tool name list down to those allowed by the active
+    /// chat mode (if any). Returns the input unchanged when the session has no
+    /// mode override, preserving legacy behavior.
+    fn filter_tools_by_chat_mode(
+        tool_names: Vec<String>,
+        mode: Option<crate::agent::chat_mode::ChatMode>,
+    ) -> Vec<String> {
+        match mode {
+            Some(mode) => tool_names
+                .into_iter()
+                .filter(|name| mode.allows(name))
+                .collect(),
+            None => tool_names,
+        }
+    }
+
+    /// Returns the per-session bypass flag, falling back to legacy semantics
+    /// (`global_mode == Auto`) when the session predates the chat-modes feature.
+    /// This preserves "no prompts" behavior for users who had global="auto".
+    fn resolve_session_bypass(
+        store: &SessionStore,
+        session_id: &str,
+        normalized_global_mode: PermissionModeSetting,
+    ) -> bool {
+        match store.get_session_chat_mode_and_bypass(session_id) {
+            Ok((_, Some(value))) => value,
+            Ok((_, None)) => normalized_global_mode == PermissionModeSetting::Auto,
+            Err(error) => {
+                eprintln!(
+                    "[Agent] failed to load session bypass flag for {}: {}",
+                    session_id, error
+                );
+                normalized_global_mode == PermissionModeSetting::Auto
+            }
+        }
+    }
+
     fn permission_requires_confirm(
         global_mode: &str,
         tool_mode: Option<&str>,
         tool_name: &str,
+        bypass: bool,
     ) -> bool {
+        if bypass {
+            return false;
+        }
         if Self::normalize_global_permission_mode(global_mode) == PermissionModeSetting::Auto {
             return false;
         }
@@ -7787,8 +7864,9 @@ impl AgentInstance {
         global_mode: &str,
         tool_mode: Option<&str>,
         tool_name: &str,
+        bypass: bool,
     ) -> Option<ToolConfirmReason> {
-        Self::permission_requires_confirm(global_mode, tool_mode, tool_name)
+        Self::permission_requires_confirm(global_mode, tool_mode, tool_name, bypass)
             .then_some(ToolConfirmReason::UserPermission)
     }
 
@@ -7813,9 +7891,12 @@ impl AgentInstance {
         arguments: &str,
         knowledge_preview: Option<KnowledgeToolConfirmPreview>,
         knowledge_governance_requires_confirm: bool,
+        bypass: bool,
     ) -> ToolConfirmAssessment {
         let mut reasons = Vec::new();
-        if let Some(reason) = Self::permission_confirm_reason(global_mode, tool_mode, tool_name) {
+        if let Some(reason) =
+            Self::permission_confirm_reason(global_mode, tool_mode, tool_name, bypass)
+        {
             reasons.push(reason);
         }
         if knowledge_governance_requires_confirm {
@@ -7859,6 +7940,12 @@ impl AgentInstance {
         let mode_state: tauri::State<crate::ToolPermissionMode> = app_handle.state();
         let global_mode = mode_state.0.read().await.clone();
         let normalized_global_mode = Self::normalize_global_permission_mode(&global_mode);
+        let session_store: tauri::State<'_, Arc<SessionStore>> = app_handle.state();
+        let bypass = Self::resolve_session_bypass(
+            session_store.inner().as_ref(),
+            &self.session_id,
+            normalized_global_mode,
+        );
 
         let mut knowledge_preview: Option<KnowledgeToolConfirmPreview> = None;
         let mut knowledge_governance_triggered = false;
@@ -7922,6 +8009,7 @@ impl AgentInstance {
             arguments,
             knowledge_preview,
             knowledge_governance_requires_confirm,
+            bypass,
         );
 
         if assessment.reasons.is_empty() {
@@ -13428,12 +13516,14 @@ Use profiler helpers.
         assert!(!AgentInstance::permission_requires_confirm(
             "auto",
             Some("ask"),
-            "unity_execute"
+            "unity_execute",
+            false,
         ));
         assert!(!AgentInstance::permission_requires_confirm(
             "auto",
             None,
-            "unity_execute"
+            "unity_execute",
+            false,
         ));
     }
 
@@ -13442,12 +13532,14 @@ Use profiler helpers.
         assert!(!AgentInstance::permission_requires_confirm(
             "auto",
             Some("ask"),
-            "write"
+            "write",
+            false,
         ));
         assert!(!AgentInstance::permission_requires_confirm(
             " auto ",
             Some(" ask "),
-            "write"
+            "write",
+            false,
         ));
     }
 
@@ -13460,6 +13552,7 @@ Use profiler helpers.
             "{\"path\":\"design/core.md\"}",
             None,
             true,
+            false,
         );
         assert_eq!(
             assessment.reasons,
@@ -13476,6 +13569,7 @@ Use profiler helpers.
             "{\"path\":\"memory/project.md\"}",
             None,
             false,
+            false,
         );
         assert!(assessment.reasons.is_empty());
     }
@@ -13485,25 +13579,60 @@ Use profiler helpers.
         assert!(!AgentInstance::permission_requires_confirm(
             "ask",
             Some("auto"),
-            "unity_execute"
+            "unity_execute",
+            false,
         ));
         assert!(AgentInstance::permission_requires_confirm(
             "ask",
             Some("ask"),
-            "unity_execute"
+            "unity_execute",
+            false,
         ));
         assert!(AgentInstance::permission_requires_confirm(
             "ask",
             None,
-            "unity_execute"
+            "unity_execute",
+            false,
         ));
         assert!(!AgentInstance::permission_requires_confirm(
             "ask",
             None,
-            "unity_yaml_read"
+            "unity_yaml_read",
+            false,
         ));
         assert!(!AgentInstance::permission_requires_confirm(
-            "ask", None, "list"
+            "ask", None, "list", false,
+        ));
+    }
+
+    #[test]
+    fn permission_requires_confirm_short_circuits_on_bypass() {
+        // bypass=true must return false even when global_mode says "ask" and
+        // the tool default would otherwise require confirmation.
+        assert!(!AgentInstance::permission_requires_confirm(
+            "ask",
+            Some("ask"),
+            "bash",
+            true,
+        ));
+        assert!(!AgentInstance::permission_requires_confirm(
+            "ask", None, "bash", true,
+        ));
+    }
+
+    #[test]
+    fn permission_requires_confirm_respects_global_when_bypass_off() {
+        assert!(!AgentInstance::permission_requires_confirm(
+            "auto",
+            Some("ask"),
+            "bash",
+            false,
+        ));
+        assert!(AgentInstance::permission_requires_confirm(
+            "ask",
+            Some("ask"),
+            "bash",
+            false,
         ));
     }
 

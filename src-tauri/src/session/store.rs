@@ -1985,6 +1985,33 @@ impl SessionStore {
         }
     }
 
+    /// Returns the per-session chat-mode and bypass-permissions overrides, if any.
+    /// `(None, None)` for legacy rows that predate the chat-modes feature.
+    pub fn get_session_chat_mode_and_bypass(
+        &self,
+        id: &str,
+    ) -> Result<(Option<crate::agent::chat_mode::ChatMode>, Option<bool>), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let result = conn
+            .query_row(
+                "SELECT chat_mode, bypass_permissions FROM sessions WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<bool>>(1)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed to load session chat mode: {}", e))?;
+        let (mode_raw, bypass) = result.unwrap_or((None, None));
+        let mode = mode_raw
+            .as_deref()
+            .and_then(crate::agent::chat_mode::ChatMode::parse);
+        Ok((mode, bypass))
+    }
+
     pub fn get_session_workspace_id(&self, id: &str) -> Result<Option<String>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         match conn.query_row(
