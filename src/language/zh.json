@@ -2810,5 +2810,22 @@
   "disclaimer.subscription.risk2": "已登录账号仍可在设置中退出登录。",
   "disclaimer.subscription.risk3": "使用 Claude 时请改用 Anthropic API、自定义端点或 Claude Agent SDK。",
   "disclaimer.subscription.confirm": "知悉",
-  "disclaimer.subscription.cancel": "关闭"
+  "disclaimer.subscription.cancel": "关闭",
+
+  "chat.mode.plan.label": "规划",
+  "chat.mode.plan.desc": "调研并提出方案。不修改文件。",
+  "chat.mode.research.label": "研究",
+  "chat.mode.research.desc": "联网收集信息。不修改文件。",
+  "chat.mode.implement.label": "实现",
+  "chat.mode.implement.desc": "完整工具集。执行修改。",
+  "chat.mode.debug.label": "调试",
+  "chat.mode.debug.desc": "诊断 Unity 运行时问题。允许编辑。",
+  "chat.mode.switched": "▸ 已切换至 {mode} 模式",
+  "chat.bypass.label": "免确认",
+  "chat.bypass.titleOn": "免确认已开启 — 跳过工具确认",
+  "chat.bypass.titleOff": "免确认已关闭 — 按工具规则确认",
+  "chat.bypass.on": "⚡ 免确认已开启 — 跳过工具确认",
+  "chat.bypass.off": "○ 免确认已关闭 — 按工具规则确认",
+  "settings.agentBehavior.defaultChatMode": "默认对话模式",
+  "settings.agentBehavior.defaultChatModeDesc": "新建对话采用的默认模式"
 }

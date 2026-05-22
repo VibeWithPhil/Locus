@@ -2810,5 +2810,22 @@
   "disclaimer.subscription.risk2": "Already signed-in accounts can still be signed out from Settings.",
   "disclaimer.subscription.risk3": "Use Anthropic API, custom endpoints, or Claude Agent SDK for Claude access.",
   "disclaimer.subscription.confirm": "Acknowledged",
-  "disclaimer.subscription.cancel": "Close"
+  "disclaimer.subscription.cancel": "Close",
+
+  "chat.mode.plan.label": "Plan",
+  "chat.mode.plan.desc": "Investigate and propose. No edits.",
+  "chat.mode.research.label": "Research",
+  "chat.mode.research.desc": "Gather info with web access. No edits.",
+  "chat.mode.implement.label": "Implement",
+  "chat.mode.implement.desc": "Full toolset. Make changes.",
+  "chat.mode.debug.label": "Debug",
+  "chat.mode.debug.desc": "Diagnose live Unity issues. Edits allowed.",
+  "chat.mode.switched": "▸ Switched to {mode} mode",
+  "chat.bypass.label": "Bypass",
+  "chat.bypass.titleOn": "Bypass on — tool confirmations skipped",
+  "chat.bypass.titleOff": "Bypass off — confirmations follow tool rules",
+  "chat.bypass.on": "⚡ Bypass turned ON — tool confirmations skipped",
+  "chat.bypass.off": "○ Bypass turned OFF — confirmations enabled per tool rules",
+  "settings.agentBehavior.defaultChatMode": "Default chat mode",
+  "settings.agentBehavior.defaultChatModeDesc": "Mode applied to newly created conversations"
 }
