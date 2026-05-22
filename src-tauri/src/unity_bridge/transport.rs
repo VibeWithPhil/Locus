@@ -1,9 +1,54 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use super::console_state::ConsoleEntryRecord;
 use super::{get_pipe_name, PipeResponse};
+
+// ── consoleStateUpdated envelope handling (cross-platform) ───────────
+//
+// Unity batches `logMessageReceivedThreaded` deltas and sends an envelope of
+// shape `{"type":"consoleStateUpdated","entries":[...], "sessionEpoch":N}`.
+// `PipeEnvelope` (the dispatcher's struct) only knows about the framing
+// fields (`type`, `id`, `reply_to`, `ok`, `message`, `error`) so it can't
+// carry an `entries` array on its own. We do a second, targeted decode of
+// the raw line when the framing-level dispatcher sees a matching `type`.
+
+#[derive(Debug, Deserialize)]
+struct ConsoleStateMessage {
+    #[serde(rename = "type")]
+    #[allow(dead_code)]
+    kind: String,
+    #[serde(default)]
+    entries: Vec<ConsoleEntryRecord>,
+    #[serde(default, rename = "sessionEpoch")]
+    #[allow(dead_code)]
+    session_epoch: i64,
+}
+
+/// Decode a JSON line that the dispatcher believes to be a
+/// `consoleStateUpdated` envelope, then push its entries into the shared
+/// `ConsoleState`. Returns `Ok(())` and silently no-ops when the payload
+/// turns out to be a different `type` (defensive against future producers
+/// sending a similarly-shaped envelope with a different `type`).
+async fn handle_console_state_line(line: &str) -> Result<(), String> {
+    let payload: ConsoleStateMessage =
+        serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if payload.kind != "consoleStateUpdated" {
+        return Ok(());
+    }
+    let state = super::console_state_shared();
+    let mut guard = state.lock().await;
+    guard.record_update(payload.entries);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) async fn test_handle_envelope_line(line: &str) -> Result<(), String> {
+    handle_console_state_line(line).await
+}
 
 // ── Windows: named-pipe transport ────────────────────────────────────
 
@@ -232,6 +277,20 @@ mod windows_impl {
                         "[Locus] received response for unknown request id: {}",
                         reply_to
                     );
+                }
+            } else if env.kind == "consoleStateUpdated" {
+                // Decode the `entries` array (PipeEnvelope only carries the
+                // framing fields) and feed them to the shared ConsoleState.
+                if let Err(error) = super::handle_console_state_line(trimmed).await {
+                    eprintln!(
+                        "[Locus] failed to decode consoleStateUpdated payload ({}): {}",
+                        pipe_name, error
+                    );
+                }
+                // Fan-out signal to the frontend / agent loop. Empty payload
+                // — interested code calls into ConsoleState directly.
+                if let Some(app) = EVENT_APP_HANDLE.get() {
+                    let _ = app.emit("unity:console:state-updated", ());
                 }
             } else {
                 handle_unsolicited_message(&env);
@@ -488,3 +547,82 @@ pub async fn disconnect(_project_path: &str) {}
 
 #[cfg(not(target_os = "windows"))]
 pub async fn disconnect_with_reason(_project_path: &str, _reason: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use crate::unity_bridge::console_state::{shared as console_state_shared, ConsoleState};
+    use std::sync::OnceLock;
+    use tokio::sync::Mutex as AsyncMutex;
+
+    /// Serializes the tests in this module: they all mutate the same global
+    /// `ConsoleState` singleton, so cargo's default parallel runner would
+    /// otherwise interleave their setup/assert phases.
+    fn test_serial() -> &'static AsyncMutex<()> {
+        static LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| AsyncMutex::new(()))
+    }
+
+    async fn reset_console_state() {
+        let state = console_state_shared();
+        let mut guard = state.lock().await;
+        *guard = ConsoleState::new();
+        guard.mark_session_boundary();
+    }
+
+    #[tokio::test]
+    async fn console_state_update_records_errors() {
+        let _serial = test_serial().lock().await;
+        reset_console_state().await;
+
+        let json_line = r#"{"type":"consoleStateUpdated","entries":[{"level":"error","condition":"NullReferenceException","stackTrace":"at Foo.Bar","timestamp":1234567}]}"#;
+
+        super::test_handle_envelope_line(json_line)
+            .await
+            .expect("envelope should be handled");
+
+        let state = console_state_shared();
+        let guard = state.lock().await;
+        assert_eq!(
+            guard.errors_since_boundary(),
+            1,
+            "the single Error entry must land in ConsoleState after the boundary",
+        );
+    }
+
+    #[tokio::test]
+    async fn console_state_update_ignores_unrelated_envelope_kinds() {
+        // Defensive: the framing-level dispatcher only invokes the handler
+        // when `type == "consoleStateUpdated"`. If a future producer sends a
+        // differently-typed envelope through the same JSON-line path, the
+        // handler should no-op rather than silently absorb its entries.
+        let _serial = test_serial().lock().await;
+        reset_console_state().await;
+
+        let foreign_line = r#"{"type":"someOtherUpdate","entries":[{"level":"error","condition":"x","stackTrace":"","timestamp":0}]}"#;
+
+        super::test_handle_envelope_line(foreign_line)
+            .await
+            .expect("foreign-kind envelope should parse and no-op");
+
+        let state = console_state_shared();
+        let guard = state.lock().await;
+        assert_eq!(
+            guard.errors_since_boundary(),
+            0,
+            "entries from a non-consoleStateUpdated envelope must not be absorbed",
+        );
+    }
+
+    #[tokio::test]
+    async fn console_state_update_rejects_invalid_json() {
+        // Malformed JSON must surface as an Err so the dispatcher can log it
+        // rather than silently dropping the message.
+        let _serial = test_serial().lock().await;
+
+        let result = super::test_handle_envelope_line("not even close to json").await;
+        assert!(
+            result.is_err(),
+            "malformed JSON must return an error so the reader loop can log it",
+        );
+    }
+}
