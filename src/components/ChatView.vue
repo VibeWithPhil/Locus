@@ -12,9 +12,11 @@ import {
   showInFolder,
 } from "../services/unity";
 // undoPreview removed — undo UI moved to ChatChangesPanel
-import type { ChatComposerSendPayload, ChatMessage, AgentInfo, TokenUsage, ModelOption, PendingQuestion, PendingToolConfirm, EffortLevel, SessionSummary, AssetDbScanEvent, ScanStats, ImageAttachment, AssetRefAttachment, SkillManifest, UserIntentMeta, SaveRawContextRequest, CodexTransportMode, AssistantRenderPart, UnityConnectionStatus, KnowledgeDocumentType } from "../types";
+import type { ChatComposerSendPayload, ChatMessage, AgentInfo, TokenUsage, ModelOption, PendingQuestion, PendingToolConfirm, EffortLevel, SessionSummary, AssetDbScanEvent, ScanStats, ImageAttachment, AssetRefAttachment, SkillManifest, UserIntentMeta, SaveRawContextRequest, CodexTransportMode, AssistantRenderPart, UnityConnectionStatus, KnowledgeDocumentType, ChatMode } from "../types";
 import type { ToolCallDisplay } from "../types";
 import ModelEffortSelector from "./ModelEffortSelector.vue";
+import ModePill from "./chat/ModePill.vue";
+import BypassPill from "./chat/BypassPill.vue";
 import SessionPanel from "./chat/SessionPanel.vue";
 import SessionCompactPicker from "./chat/SessionCompactPicker.vue";
 import ChatTranscript from "./chat/ChatTranscript.vue";
@@ -100,6 +102,35 @@ const activeQueuedFollowUp = computed(() => chatStore.activeQueuedFollowUp);
 const showQueuedFollowUp = computed(() =>
   !!activeQueuedFollowUp.value && props.isStreaming && !isViewingSubagent.value,
 );
+
+// -- Chat mode + bypass pills --
+// Bind ModePill / BypassPill to the per-session store state added in Task 8.
+// effectiveChatMode falls back to the workspace default when the session
+// has no explicit override yet; setSessionChatMode handles the persistence
+// + system-notice + revert-on-failure flow.
+const currentMode = computed<ChatMode>({
+  get: () => chatStore.effectiveChatMode ?? "implement",
+  set: (mode) => {
+    const sessionId = chatStore.activeSessionId;
+    if (sessionId) {
+      void chatStore.setSessionChatMode(sessionId, mode);
+    }
+  },
+});
+
+const currentBypass = computed<boolean>({
+  // Treat "no override yet" (null) as off so the toggle starts in the safe
+  // state; the user-facing on/off label maps cleanly to true/false.
+  get: () => chatStore.sessionBypassPermissions === true,
+  set: (enabled) => {
+    const sessionId = chatStore.activeSessionId;
+    if (sessionId) {
+      void chatStore.setSessionBypassPermissions(sessionId, enabled);
+    }
+  },
+});
+
+const hasActiveSessionForPills = computed(() => !!chatStore.activeSessionId);
 const diffProgress = useDiffProgress();
 const diffProgressWidth = computed(() => `${diffProgress.progress.value * 100}%`);
 const chatInputPlaceholder = computed(() => {
@@ -2172,6 +2203,10 @@ onUnmounted(() => {
             @select-model="emit('selectModel', $event)"
             @select-effort="emit('selectEffort', $event)"
           />
+          <template v-if="hasActiveSessionForPills">
+            <ModePill v-model="currentMode" />
+            <BypassPill v-model="currentBypass" />
+          </template>
           <TokenUsageBar
             :token-usage="tokenUsage"
           />
