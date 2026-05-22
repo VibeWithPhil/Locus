@@ -2810,5 +2810,14 @@
   "disclaimer.subscription.risk2": "已登录账号仍可在设置中退出登录。",
   "disclaimer.subscription.risk3": "使用 Claude 时请改用 Anthropic API、自定义端点或 Claude Agent SDK。",
   "disclaimer.subscription.confirm": "知悉",
-  "disclaimer.subscription.cancel": "关闭"
+  "disclaimer.subscription.cancel": "关闭",
+
+  "settings.consoleAutoFix.title": "Unity 控制台自动修复",
+  "settings.consoleAutoFix.desc": "当 Unity Editor 连接时，使用控制台日志驱动 agent。",
+  "settings.consoleAutoFix.on": "开启",
+  "settings.consoleAutoFix.off": "关闭",
+  "settings.consoleAutoFix.errorsBlockDone.label": "完成前先修复新报错",
+  "settings.consoleAutoFix.errorsBlockDone.desc": "本轮回答结束时若 Unity 报出新错误，agent 会自动继续修复（最多 3 次）。",
+  "settings.consoleAutoFix.warningsDefer.label": "下一轮开始时提示警告",
+  "settings.consoleAutoFix.warningsDefer.desc": "运行期间累计 Unity 警告，并在你下一条消息前列出，以便一并处理。"
 }

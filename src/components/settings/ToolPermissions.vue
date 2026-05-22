@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { t } from "../../i18n";
 import BaseSegmented from "../ui/BaseSegmented.vue";
+import type { ConsoleAutoFixConfig } from "../../services/consoleAutoFix";
 
 type ToolMode = "auto" | "ask";
 type FileBoundaryMode = "all" | "workspace";
@@ -21,6 +22,9 @@ const props = defineProps<{
   fileWorkspaceBoundaryEnabled: boolean;
   fileWorkspaceBoundaryReady: boolean;
   fileWorkspaceBoundaryBusy: boolean;
+  consoleAutoFix: ConsoleAutoFixConfig;
+  consoleAutoFixReady: boolean;
+  consoleAutoFixBusy: boolean;
   permSaveMsg: string;
 }>();
 
@@ -28,7 +32,40 @@ const emit = defineEmits<{
   setGlobalPermissionMode: [mode: ToolMode];
   setPermission: [name: string, mode: ToolMode];
   setFileWorkspaceBoundary: [value: boolean];
+  setConsoleErrorsBlockDone: [value: boolean];
+  setConsoleWarningsDefer: [value: boolean];
 }>();
+
+const consoleSwitchOptions = computed(() => [
+  {
+    value: "on",
+    label: t("settings.consoleAutoFix.on"),
+    disabled: !props.consoleAutoFixReady || props.consoleAutoFixBusy,
+  },
+  {
+    value: "off",
+    label: t("settings.consoleAutoFix.off"),
+    disabled: !props.consoleAutoFixReady || props.consoleAutoFixBusy,
+  },
+]);
+
+const errorsBlockDoneMode = computed(() =>
+  props.consoleAutoFix.errors_block_done ? "on" : "off",
+);
+
+const warningsDeferMode = computed(() =>
+  props.consoleAutoFix.warnings_defer ? "on" : "off",
+);
+
+function setErrorsBlockDone(mode: string) {
+  if (!props.consoleAutoFixReady || props.consoleAutoFixBusy) return;
+  emit("setConsoleErrorsBlockDone", mode === "on");
+}
+
+function setWarningsDefer(mode: string) {
+  if (!props.consoleAutoFixReady || props.consoleAutoFixBusy) return;
+  emit("setConsoleWarningsDefer", mode === "on");
+}
 
 const permissionOptions = [
   { value: "auto", label: "Auto" },
@@ -103,6 +140,49 @@ function setFileBoundaryMode(mode: string) {
               :options="fileBoundaryOptions"
               :aria-label="t('settings.perms.fileBoundaryTitle')"
               @update:model-value="setFileBoundaryMode"
+            />
+            <span v-else class="perm-segmented-placeholder" aria-hidden="true" />
+          </div>
+        </div>
+      </div>
+
+      <div class="perm-panel">
+        <div class="perm-panel-heading">
+          <div class="perm-panel-title">{{ t("settings.consoleAutoFix.title") }}</div>
+          <div class="perm-panel-desc">{{ t("settings.consoleAutoFix.desc") }}</div>
+        </div>
+
+        <div class="perm-row perm-behavior-row">
+          <div class="perm-info">
+            <span class="perm-name perm-behavior-name">{{ t("settings.consoleAutoFix.errorsBlockDone.label") }}</span>
+            <span class="perm-desc">{{ t("settings.consoleAutoFix.errorsBlockDone.desc") }}</span>
+          </div>
+          <div class="perm-control">
+            <BaseSegmented
+              v-if="consoleAutoFixReady"
+              size="sm"
+              :model-value="errorsBlockDoneMode"
+              :options="consoleSwitchOptions"
+              :aria-label="t('settings.consoleAutoFix.errorsBlockDone.label')"
+              @update:model-value="setErrorsBlockDone"
+            />
+            <span v-else class="perm-segmented-placeholder" aria-hidden="true" />
+          </div>
+        </div>
+
+        <div class="perm-row perm-behavior-row">
+          <div class="perm-info">
+            <span class="perm-name perm-behavior-name">{{ t("settings.consoleAutoFix.warningsDefer.label") }}</span>
+            <span class="perm-desc">{{ t("settings.consoleAutoFix.warningsDefer.desc") }}</span>
+          </div>
+          <div class="perm-control">
+            <BaseSegmented
+              v-if="consoleAutoFixReady"
+              size="sm"
+              :model-value="warningsDeferMode"
+              :options="consoleSwitchOptions"
+              :aria-label="t('settings.consoleAutoFix.warningsDefer.label')"
+              @update:model-value="setWarningsDefer"
             />
             <span v-else class="perm-segmented-placeholder" aria-hidden="true" />
           </div>

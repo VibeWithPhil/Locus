@@ -2810,5 +2810,14 @@
   "disclaimer.subscription.risk2": "Already signed-in accounts can still be signed out from Settings.",
   "disclaimer.subscription.risk3": "Use Anthropic API, custom endpoints, or Claude Agent SDK for Claude access.",
   "disclaimer.subscription.confirm": "Acknowledged",
-  "disclaimer.subscription.cancel": "Close"
+  "disclaimer.subscription.cancel": "Close",
+
+  "settings.consoleAutoFix.title": "Unity console auto-fix",
+  "settings.consoleAutoFix.desc": "Use the Unity Editor console to drive the agent when it's connected.",
+  "settings.consoleAutoFix.on": "On",
+  "settings.consoleAutoFix.off": "Off",
+  "settings.consoleAutoFix.errorsBlockDone.label": "Fix new errors before declaring done",
+  "settings.consoleAutoFix.errorsBlockDone.desc": "When the agent finishes a turn and Unity reports new errors, the agent automatically continues to fix them (capped at 3 attempts).",
+  "settings.consoleAutoFix.warningsDefer.label": "Surface warnings at the start of the next request",
+  "settings.consoleAutoFix.warningsDefer.desc": "Queue Unity warnings while the agent runs and prepend them to your next user message so they get addressed."
 }

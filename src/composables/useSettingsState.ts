@@ -37,6 +37,11 @@ import {
   saveToolPermissions as serviceSaveToolPermissions,
 } from "../services/permissions";
 import {
+  getConsoleAutoFix as serviceGetConsoleAutoFix,
+  setConsoleAutoFix as serviceSetConsoleAutoFix,
+  type ConsoleAutoFixConfig,
+} from "../services/consoleAutoFix";
+import {
   customEndpointTestStatusForReply,
   normalizeCustomEndpointTestErrorMessage,
 } from "../services/customEndpointTestResult";
@@ -715,6 +720,13 @@ export function useSettingsState(emit: SettingsEmit) {
   const fileToolWorkspaceBoundary = ref(false);
   const fileToolWorkspaceBoundaryReady = ref(false);
   const fileToolWorkspaceBoundaryBusy = ref(false);
+  const consoleAutoFix = ref<ConsoleAutoFixConfig>({
+    errors_block_done: true,
+    warnings_defer: false,
+    max_attempts: 3,
+  });
+  const consoleAutoFixReady = ref(false);
+  const consoleAutoFixBusy = ref(false);
   let permSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   const toolList = computed(() => [
@@ -820,6 +832,64 @@ export function useSettingsState(emit: SettingsEmit) {
     } finally {
       fileToolWorkspaceBoundaryBusy.value = false;
     }
+  }
+
+  // ── Console auto-fix policy (workspace-level) ────────────────────────
+  async function loadConsoleAutoFix() {
+    try {
+      consoleAutoFix.value = await serviceGetConsoleAutoFix();
+    } catch {
+      // Backend errored or no workspace yet — keep the documented defaults.
+    } finally {
+      consoleAutoFixReady.value = true;
+    }
+  }
+
+  async function setConsoleAutoFix(next: ConsoleAutoFixConfig) {
+    if (consoleAutoFixBusy.value) return;
+    const previous = consoleAutoFix.value;
+    if (
+      previous.errors_block_done === next.errors_block_done
+      && previous.warnings_defer === next.warnings_defer
+      && previous.max_attempts === next.max_attempts
+    ) {
+      return;
+    }
+    consoleAutoFix.value = { ...next };
+    consoleAutoFixBusy.value = true;
+    try {
+      await serviceSetConsoleAutoFix(next);
+      permSaveMsg.value = t("settings.perms.saved");
+      if (permSaveTimer) clearTimeout(permSaveTimer);
+      permSaveTimer = setTimeout(() => {
+        permSaveMsg.value = "";
+        permSaveTimer = null;
+      }, 2000);
+    } catch (e) {
+      consoleAutoFix.value = previous;
+      const err = normalizeAppError(e);
+      useNotificationStore().addNotice(
+        "error",
+        t("settings.perms.saveFailed", err.message),
+        { code: err.code, operation: "setConsoleAutoFix" },
+      );
+    } finally {
+      consoleAutoFixBusy.value = false;
+    }
+  }
+
+  async function setConsoleErrorsBlockDone(value: boolean) {
+    await setConsoleAutoFix({
+      ...consoleAutoFix.value,
+      errors_block_done: value,
+    });
+  }
+
+  async function setConsoleWarningsDefer(value: boolean) {
+    await setConsoleAutoFix({
+      ...consoleAutoFix.value,
+      warnings_defer: value,
+    });
   }
 
   async function setToolPermission(name: string, mode: "auto" | "ask") {
@@ -1118,6 +1188,7 @@ export function useSettingsState(emit: SettingsEmit) {
       await loadToolPermissions();
     }
     await loadFileToolWorkspaceBoundary();
+    await loadConsoleAutoFix();
 
     if (cachedEndpoints) customEndpoints.value = cachedEndpoints.map(normalizeCustomEndpoint);
     else await loadCustomEndpoints();
@@ -1201,10 +1272,17 @@ export function useSettingsState(emit: SettingsEmit) {
     fileToolWorkspaceBoundary,
     fileToolWorkspaceBoundaryReady,
     fileToolWorkspaceBoundaryBusy,
+    consoleAutoFix,
+    consoleAutoFixReady,
+    consoleAutoFixBusy,
     loadToolPermissions,
     loadFileToolWorkspaceBoundary,
+    loadConsoleAutoFix,
     setToolPermission,
     setFileToolWorkspaceBoundaryEnabled,
+    setConsoleAutoFix,
+    setConsoleErrorsBlockDone,
+    setConsoleWarningsDefer,
     toggleToolPermission,
     saveToolPermissions,
     getToolMode,
