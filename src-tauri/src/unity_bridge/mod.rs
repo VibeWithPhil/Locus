@@ -1,7 +1,10 @@
 mod capture;
+pub mod console_state;
 mod focus;
 mod plugin;
 mod transport;
+
+pub use console_state::{shared as console_state_shared, ConsoleEntryRecord, ConsoleLevel, ConsoleState};
 
 use std::{
     collections::HashMap,
