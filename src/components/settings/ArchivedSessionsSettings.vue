@@ -65,6 +65,10 @@ function roleLabel(role: ChatMessage["role"]): string {
       return t("settings.archived.role.assistant");
     case "tool":
       return t("settings.archived.role.tool");
+    case "system_notice":
+      // Archived-session view never persists ephemeral notices, but keep the
+      // switch exhaustive so future role additions are caught at compile time.
+      return "";
   }
 }
 

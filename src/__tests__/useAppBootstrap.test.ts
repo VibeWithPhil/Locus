@@ -204,6 +204,7 @@ describe("useAppBootstrap onboarding completion", () => {
       sessions: [],
       refreshSessions: vi.fn().mockResolvedValue(undefined),
       loadToolPermissionMode: vi.fn().mockResolvedValue(undefined),
+      loadDefaultChatMode: vi.fn().mockResolvedValue(undefined),
       handleStreamEvent: vi.fn().mockReturnValue(true),
       cleanupAnim: vi.fn(),
     });

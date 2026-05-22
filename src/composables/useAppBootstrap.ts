@@ -149,6 +149,7 @@ export function useAppBootstrap() {
     await measureStartupAsync("bootstrap_model_config", async () => {
       await Promise.all([
         chatStore.loadToolPermissionMode(),
+        chatStore.loadDefaultChatMode(),
         modelStore.loadModelDefaults(),
         modelStore.loadLastModel(),
         modelStore.loadCustomEndpoints(),

@@ -150,7 +150,7 @@ export interface KnowledgeProposal {
 
 export interface ChatMessage {
   id: string;
-  role: "user" | "assistant" | "tool";
+  role: "user" | "assistant" | "tool" | "system_notice";
   content: string;
   createdAt: number;
   promptPrefix?: string;
@@ -168,6 +168,8 @@ export interface ChatMessage {
   intentMeta?: UserIntentMeta;
   knowledgeProposal?: KnowledgeProposal;
   renderParts?: AssistantRenderPart[];
+  /** Optional structured params used when `role === "system_notice"` to feed an i18n placeholder. */
+  noticeParams?: Record<string, string> | null;
 }
 
 export interface PendingSessionInput {

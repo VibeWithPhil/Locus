@@ -5,6 +5,7 @@ import { useAgentStore } from "./agent";
 import { useNotificationStore } from "./notification";
 import { normalizeAppError } from "../services/errors";
 import { getToolPermissionMode, saveToolPermissionMode } from "../services/permissions";
+import * as chatModeService from "../services/chatMode";
 import * as sessionService from "../services/session";
 import * as undoService from "../services/undo";
 import { buildToolResultMessages, mergeUserMessage, reduceStreamEvent, type StreamMutation } from "../composables/useStreamReducer";
@@ -29,6 +30,7 @@ import type {
   SessionRunSummary,
   AssistantRenderPart,
   PendingSessionInput,
+  ChatMode,
 } from "../types";
 
 type ToolPermissionMode = "auto" | "ask";
@@ -311,6 +313,17 @@ export const useChatStore = defineStore("chat", () => {
   const sessionScrollStates = ref(new Map<string, SessionScrollState>());
   const sessionAgentId = ref<string | null>(null);
   const toolPermissionMode = ref<ToolPermissionMode>("auto");
+  // Active session's chat-mode override (None when the session hasn't picked
+  // one yet — falls back to defaultChatMode when something needs a concrete value).
+  const sessionChatMode = ref<ChatMode | null>(null);
+  // Active session's bypass-permissions override.
+  const sessionBypassPermissions = ref<boolean | null>(null);
+  // Workspace-level default mode for newly-created sessions, seeded from the
+  // backend's WorkspaceConfig on app bootstrap.
+  const defaultChatMode = ref<ChatMode>("implement");
+  const effectiveChatMode = computed<ChatMode>(
+    () => sessionChatMode.value ?? defaultChatMode.value,
+  );
   const sessionAgentLocked = computed(() => !!activeSessionId.value && !!sessionAgentId.value);
   const todoRunBoundaryId = computed(() => {
     const sessionId = activeSessionId.value;
@@ -500,6 +513,8 @@ export const useChatStore = defineStore("chat", () => {
     undoableMessageIds.value = new Set(undoEntries.map((e) => e.assistantMessageId));
     sessionAgentId.value = detail.agentId ?? null;
     activeSessionType.value = detail.sessionType;
+    sessionChatMode.value = detail.chatMode ?? null;
+    sessionBypassPermissions.value = detail.bypassPermissions ?? null;
     if (detail.agentId) {
       useAgentStore().selectAgent(detail.agentId);
     }
@@ -519,6 +534,8 @@ export const useChatStore = defineStore("chat", () => {
     undoableMessageIds.value = new Set();
     sessionAgentId.value = null;
     activeSessionType.value = null;
+    sessionChatMode.value = null;
+    sessionBypassPermissions.value = null;
     pendingQuestion.value = null;
     pendingToolConfirms.value = [];
     isCompacting.value = false;
@@ -960,6 +977,75 @@ export const useChatStore = defineStore("chat", () => {
 
   async function toggleToolPermissionMode() {
     await setToolPermissionMode(toolPermissionMode.value === "auto" ? "ask" : "auto");
+  }
+
+  /** Append an ephemeral system_notice to the active-session message list.
+   *  Notices use an i18n key in `content` and optional placeholder values in
+   *  `noticeParams`; the chat renderer (Task 12) interprets that pair. */
+  function appendSystemNotice(
+    contentKey: string,
+    noticeParams: Record<string, string> | null = null,
+  ) {
+    messages.value.push({
+      id: `notice-${crypto.randomUUID()}`,
+      role: "system_notice",
+      content: contentKey,
+      noticeParams,
+      createdAt: Date.now() / 1000,
+    });
+  }
+
+  /** Loads the workspace's default chat mode from the backend. Safe to call
+   *  multiple times — falls back to "implement" on any failure. */
+  async function loadDefaultChatMode() {
+    try {
+      defaultChatMode.value = await chatModeService.getDefaultChatMode();
+    } catch {
+      defaultChatMode.value = "implement";
+    }
+  }
+
+  /** Sets the chat-mode override for a session. Currently only effective when
+   *  `sessionId === activeSessionId` because the store keeps a single session's
+   *  state in-memory; the backend persists the value either way so a later
+   *  load_session call will still pick it up. */
+  async function setSessionChatMode(sessionId: string, mode: ChatMode) {
+    if (activeSessionId.value !== sessionId) {
+      // Mode for a non-active session — just persist server-side, no local
+      // state to update.
+      await chatModeService.setChatMode(sessionId, mode);
+      return;
+    }
+    const previous = sessionChatMode.value;
+    const previousEffective = previous ?? defaultChatMode.value;
+    if (previousEffective === mode && previous !== null) return;
+    sessionChatMode.value = mode;
+    try {
+      await chatModeService.setChatMode(sessionId, mode);
+    } catch (e) {
+      sessionChatMode.value = previous;
+      throw normalizeAppError(e);
+    }
+    appendSystemNotice("chat.mode.switched", { mode });
+  }
+
+  /** Sets the bypass-permissions flag for a session. Mirrors setSessionChatMode
+   *  in shape: revert on failure and append a system_notice on success. */
+  async function setSessionBypassPermissions(sessionId: string, enabled: boolean) {
+    if (activeSessionId.value !== sessionId) {
+      await chatModeService.setBypassPermissions(sessionId, enabled);
+      return;
+    }
+    const previous = sessionBypassPermissions.value;
+    if (previous === enabled) return;
+    sessionBypassPermissions.value = enabled;
+    try {
+      await chatModeService.setBypassPermissions(sessionId, enabled);
+    } catch (e) {
+      sessionBypassPermissions.value = previous;
+      throw normalizeAppError(e);
+    }
+    appendSystemNotice(enabled ? "chat.bypass.on" : "chat.bypass.off");
   }
 
   function rememberSessionScrollState(sessionId: string | null, state: SessionScrollState) {
@@ -2548,6 +2634,10 @@ export const useChatStore = defineStore("chat", () => {
     clearSessionScrollState,
     sessionAgentId,
     toolPermissionMode,
+    sessionChatMode,
+    sessionBypassPermissions,
+    defaultChatMode,
+    effectiveChatMode,
     sessionAgentLocked,
     pendingPlanRun,
     clearPendingPlan: () => { pendingPlanRun.value = null; },
@@ -2556,6 +2646,9 @@ export const useChatStore = defineStore("chat", () => {
     loadToolPermissionMode,
     setToolPermissionMode,
     toggleToolPermissionMode,
+    loadDefaultChatMode,
+    setSessionChatMode,
+    setSessionBypassPermissions,
     selectSession,
     syncActiveSessionSelection,
     newChat,
