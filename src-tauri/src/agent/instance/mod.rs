@@ -16,7 +16,7 @@ use std::{
     time::Instant,
 };
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::agent::definition::{AgentDef, AgentDefRegistry};
 use crate::commands::{
@@ -4571,6 +4571,84 @@ impl AgentInstance {
         }
     }
 
+    /// Reads the workspace's console auto-fix policy and the current
+    /// `ConsoleState` error count, decides what to do, and surfaces the
+    /// decision via:
+    /// * a log line (always — useful for the user testing the feature),
+    /// * a Tauri event `agent:console-auto-fix-decision` carrying the
+    ///   session id, decision variant, error count, and reason text.
+    ///
+    /// This is the **observation half** of the auto-fix loop. The actual
+    /// re-run on `Continue` is intentionally deferred to a follow-up so we
+    /// don't have to surgery the recursive `run_with_run_id` dispatcher
+    /// in the same commit.
+    async fn observe_console_auto_fix_decision(
+        app_handle: &AppHandle,
+        session_id: &str,
+        working_dir: &str,
+        run_id: &str,
+        agent_id: &str,
+    ) {
+        // Reading the workspace config is sync and cheap (single small JSON
+        // file). If the dir is empty (no workspace opened yet) the call
+        // returns Err and we fall back to defaults so the policy still fires.
+        let cfg = if working_dir.is_empty() {
+            crate::agent::console_policy::ConsoleAutoFixConfig::default()
+        } else {
+            crate::workspace::read_workspace_config(working_dir)
+                .map(|cfg| cfg.console_auto_fix)
+                .unwrap_or_default()
+        };
+
+        let error_count = {
+            let state = crate::unity_bridge::console_state_shared();
+            let guard = state.lock().await;
+            guard.errors_since_boundary()
+        };
+
+        // `attempt = 0` for now — the re-run loop that bumps this lives in a
+        // follow-up commit. Until then, every session-end checkpoint sees
+        // attempt 0 so the policy can never produce GiveUp from this path.
+        let decision = crate::agent::console_policy::decide_continuation(error_count, 0, &cfg);
+
+        let (variant, reason) = match &decision {
+            crate::agent::console_policy::ContinuationDecision::Stop => ("stop", String::new()),
+            crate::agent::console_policy::ContinuationDecision::Continue { reason } => {
+                ("continue", reason.clone())
+            }
+            crate::agent::console_policy::ContinuationDecision::GiveUp { reason } => {
+                ("giveUp", reason.clone())
+            }
+        };
+
+        eprintln!(
+            "[Agent {}] console auto-fix decision: session={} run={} errors={} variant={} cfg.errors_block_done={} cfg.warnings_defer={}",
+            agent_id,
+            session_id,
+            run_id,
+            error_count,
+            variant,
+            cfg.errors_block_done,
+            cfg.warnings_defer,
+        );
+
+        if matches!(
+            decision,
+            crate::agent::console_policy::ContinuationDecision::Stop
+        ) {
+            return;
+        }
+
+        let payload = serde_json::json!({
+            "sessionId": session_id,
+            "runId": run_id,
+            "errorCount": error_count,
+            "decision": variant,
+            "reason": reason,
+        });
+        let _ = app_handle.emit("agent:console-auto-fix-decision", payload);
+    }
+
     fn retry_unity_edit_session_cleanup(agent_id: String, working_dir: String, session_id: String) {
         tokio::spawn(async move {
             const MAX_ATTEMPTS: u32 = 24;
@@ -6047,6 +6125,16 @@ impl AgentInstance {
         emit_stream(app_handle, &run_id, StreamEvent::RunStart {
             session_id: self.session_id.clone(),
         });
+
+        // Console auto-fix: mark the boundary so any errors that arrive from
+        // this run onward are counted toward the session-end decision. Done
+        // unconditionally so disabling the policy mid-run doesn't strand a
+        // stale boundary in the global ConsoleState.
+        {
+            let state = crate::unity_bridge::console_state_shared();
+            let mut guard = state.lock().await;
+            guard.mark_session_boundary();
+        }
 
         if initial_mode == "compact" {
             let prompt_parts = self.build_system_prompt_parts().await;
@@ -7636,6 +7724,20 @@ impl AgentInstance {
             "[Agent {}] raw rounds already stored incrementally for session {}",
             self.id, self.session_id
         );
+
+        // Console auto-fix: post-session observation hook. Reads the workspace
+        // policy + the per-session error/warning count and logs the decision.
+        // Surfacing the decision to the frontend (and the actual synthetic-
+        // message re-run) is a follow-up task — landing the observation first
+        // gives us telemetry without touching the recursive run dispatch.
+        Self::observe_console_auto_fix_decision(
+            app_handle,
+            &self.session_id,
+            &self.working_dir,
+            &run_id,
+            &self.id,
+        )
+        .await;
 
         Ok(final_text)
         }.await;
