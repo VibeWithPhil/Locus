@@ -1421,6 +1421,43 @@ pub async fn save_tool_permissions(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn get_console_auto_fix(
+    workspace: State<'_, Arc<Workspace>>,
+) -> Result<crate::agent::console_policy::ConsoleAutoFixConfig, AppError> {
+    let dir = workspace.path.read().await.clone();
+    if dir.is_empty() {
+        return Ok(Default::default());
+    }
+    Ok(crate::workspace::read_workspace_config(&dir)
+        .map(|cfg| cfg.console_auto_fix)
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn set_console_auto_fix(
+    config: crate::agent::console_policy::ConsoleAutoFixConfig,
+    workspace: State<'_, Arc<Workspace>>,
+) -> Result<(), AppError> {
+    let dir = workspace.path.read().await.clone();
+    if dir.is_empty() {
+        return Err(AppError::from(
+            "Cannot set console auto-fix policy: no working directory selected".to_string(),
+        ));
+    }
+    let mut cfg = crate::workspace::read_workspace_config(&dir).unwrap_or_default();
+    if cfg.workspace_id.is_empty() {
+        cfg.workspace_id = workspace
+            .workspace_id
+            .read()
+            .await
+            .clone()
+            .unwrap_or_default();
+    }
+    cfg.console_auto_fix = config;
+    crate::workspace::write_workspace_config(&dir, &cfg).map_err(AppError::from)
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry {

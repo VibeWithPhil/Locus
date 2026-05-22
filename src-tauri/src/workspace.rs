@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkspaceConfig {
     #[serde(rename = "workspace_id", alias = "workspaceId")]
     pub workspace_id: String,
+    #[serde(default)]
+    pub console_auto_fix: crate::agent::console_policy::ConsoleAutoFixConfig,
 }
 
 pub struct Workspace {
@@ -197,6 +199,7 @@ mod tests {
     fn workspace_config_serializes_workspace_id_in_snake_case() {
         let cfg = WorkspaceConfig {
             workspace_id: "stable-id".to_string(),
+            console_auto_fix: crate::agent::console_policy::ConsoleAutoFixConfig::default(),
         };
         let value = serde_json::to_value(&cfg).expect("workspace config should serialize");
         assert_eq!(
