@@ -1421,6 +1421,50 @@ pub async fn save_tool_permissions(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn get_default_chat_mode(
+    workspace: State<'_, Arc<Workspace>>,
+) -> Result<String, AppError> {
+    let dir = workspace.path.read().await.clone();
+    let mode = if dir.is_empty() {
+        None
+    } else {
+        crate::workspace::read_workspace_config(&dir)
+            .ok()
+            .and_then(|cfg| cfg.default_chat_mode)
+    };
+    Ok(mode
+        .unwrap_or(crate::agent::chat_mode::ChatMode::Implement)
+        .as_str()
+        .to_string())
+}
+
+#[tauri::command]
+pub async fn set_default_chat_mode(
+    mode: String,
+    workspace: State<'_, Arc<Workspace>>,
+) -> Result<(), AppError> {
+    let parsed = crate::agent::chat_mode::ChatMode::parse(&mode)
+        .ok_or_else(|| AppError::from(format!("invalid chat mode: {}", mode)))?;
+    let dir = workspace.path.read().await.clone();
+    if dir.is_empty() {
+        return Err(AppError::from(
+            "Cannot set default chat mode: no working directory selected".to_string(),
+        ));
+    }
+    let mut config = crate::workspace::read_workspace_config(&dir).unwrap_or_default();
+    if config.workspace_id.is_empty() {
+        config.workspace_id = workspace
+            .workspace_id
+            .read()
+            .await
+            .clone()
+            .unwrap_or_default();
+    }
+    config.default_chat_mode = Some(parsed);
+    crate::workspace::write_workspace_config(&dir, &config).map_err(AppError::from)
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirEntry {
@@ -2627,5 +2671,35 @@ mod tests {
             .iter()
             .any(|entry| entry.rel_path == "Assets/Loop" && entry.is_dir));
         assert!(results.len() < 20);
+    }
+
+    #[test]
+    fn default_chat_mode_field_defaults_to_none_in_workspace_config() {
+        let cfg = crate::workspace::WorkspaceConfig::default();
+        assert!(cfg.default_chat_mode.is_none());
+    }
+
+    #[test]
+    fn default_chat_mode_serializes_round_trip() {
+        let mut cfg = crate::workspace::WorkspaceConfig::default();
+        cfg.default_chat_mode = Some(crate::agent::chat_mode::ChatMode::Plan);
+        let json = serde_json::to_string(&cfg).expect("ser");
+        let restored: crate::workspace::WorkspaceConfig =
+            serde_json::from_str(&json).expect("de");
+        assert_eq!(
+            restored.default_chat_mode,
+            Some(crate::agent::chat_mode::ChatMode::Plan)
+        );
+    }
+
+    #[test]
+    fn workspace_config_without_default_chat_mode_deserializes_legacy_json() {
+        // Pre-feature configs only contained workspace_id. They must continue
+        // to round-trip with default_chat_mode == None.
+        let legacy = r#"{"workspace_id":"legacy-id"}"#;
+        let cfg: crate::workspace::WorkspaceConfig =
+            serde_json::from_str(legacy).expect("legacy");
+        assert_eq!(cfg.workspace_id, "legacy-id");
+        assert_eq!(cfg.default_chat_mode, None);
     }
 }

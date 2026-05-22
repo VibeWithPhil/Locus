@@ -1038,6 +1038,8 @@ pub fn run() {
             commands::save_tool_permission_mode,
             commands::get_tool_permissions,
             commands::save_tool_permissions,
+            commands::get_default_chat_mode,
+            commands::set_default_chat_mode,
             commands::reset_all_config,
             commands::save_plan_artifact,
             commands::get_system_fonts,
