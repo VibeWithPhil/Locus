@@ -497,7 +497,7 @@ impl SessionStore {
     ///
     /// Do not rely on ad-hoc `ALTER TABLE ... .ok()` fallbacks or silent
     /// schema drift. Session data must migrate deterministically.
-    const SCHEMA_VERSION: i32 = 19;
+    const SCHEMA_VERSION: i32 = 20;
 
     pub fn new(data_dir: &Path) -> Result<Self, String> {
         Self::new_with_tool_results_root(data_dir, data_dir.join("temp").join("tool-results"))
@@ -705,7 +705,26 @@ impl SessionStore {
             })?;
         }
 
-        debug_assert_eq!(Self::SCHEMA_VERSION, 19, "add a new migration block above");
+        if current < 20 {
+            Self::migrate(
+                conn,
+                20,
+                "add chat_mode and bypass_permissions to sessions",
+                |conn| {
+                    if !Self::table_has_column(conn, "sessions", "chat_mode")? {
+                        conn.execute_batch("ALTER TABLE sessions ADD COLUMN chat_mode TEXT;")?;
+                    }
+                    if !Self::table_has_column(conn, "sessions", "bypass_permissions")? {
+                        conn.execute_batch(
+                            "ALTER TABLE sessions ADD COLUMN bypass_permissions INTEGER;",
+                        )?;
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+
+        debug_assert_eq!(Self::SCHEMA_VERSION, 20, "add a new migration block above");
         Ok(())
     }
 
@@ -721,6 +740,8 @@ impl SessionStore {
                 archived_at INTEGER,
                 latest_completed_run_id TEXT,
                 latest_todo_run_id TEXT,
+                chat_mode TEXT,
+                bypass_permissions INTEGER,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL
             );
@@ -1174,9 +1195,11 @@ impl SessionStore {
                 agent_id,
                 latest_completed_run_id,
                 latest_todo_run_id,
+                chat_mode,
+                bypass_permissions,
             ) = conn
                 .query_row(
-                    "SELECT title, parent_session_id, workspace_id, session_type, agent_id, latest_completed_run_id, latest_todo_run_id
+                    "SELECT title, parent_session_id, workspace_id, session_type, agent_id, latest_completed_run_id, latest_todo_run_id, chat_mode, bypass_permissions
                      FROM sessions WHERE id = ?1",
                     params![source_id],
                     |row| {
@@ -1188,6 +1211,8 @@ impl SessionStore {
                             row.get::<_, Option<String>>(4)?,
                             row.get::<_, Option<String>>(5)?,
                             row.get::<_, Option<String>>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, Option<bool>>(8)?,
                         ))
                     },
                 )
@@ -1223,10 +1248,12 @@ impl SessionStore {
                     archived_at,
                     latest_completed_run_id,
                     latest_todo_run_id,
+                    chat_mode,
+                    bypass_permissions,
                     created_at,
                     updated_at
                  )
-                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?8)",
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9, ?10, ?10)",
                 params![
                     new_id,
                     resolved_title,
@@ -1235,6 +1262,8 @@ impl SessionStore {
                     agent_id,
                     latest_completed_run_id,
                     latest_todo_run_id,
+                    chat_mode,
+                    bypass_permissions,
                     now,
                 ],
             )
@@ -1839,11 +1868,13 @@ impl SessionStore {
             session_type,
             parent_session_id,
             latest_completed_run_id,
+            chat_mode_raw,
+            bypass_permissions,
             created_at,
             updated_at,
         ) = conn
             .query_row(
-                "SELECT title, agent_id, session_type, parent_session_id, latest_completed_run_id, created_at, updated_at FROM sessions WHERE id = ?1",
+                "SELECT title, agent_id, session_type, parent_session_id, latest_completed_run_id, chat_mode, bypass_permissions, created_at, updated_at FROM sessions WHERE id = ?1",
                 params![id],
                 |row| {
                     Ok((
@@ -1852,12 +1883,18 @@ impl SessionStore {
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<String>>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<bool>>(6)?,
+                        row.get::<_, i64>(7)?,
+                        row.get::<_, i64>(8)?,
                     ))
                 },
             )
             .map_err(|e| format!("Session not found: {}", e))?;
+
+        let chat_mode = chat_mode_raw
+            .as_deref()
+            .and_then(crate::agent::chat_mode::ChatMode::parse);
 
         let raw_messages = self.get_messages_with_conn(&conn, id)?;
         let mut messages = crate::session::history::normalize_tool_round_history(&raw_messages);
@@ -1870,8 +1907,8 @@ impl SessionStore {
             session_type,
             parent_session_id,
             latest_completed_run_id,
-            chat_mode: None,
-            bypass_permissions: None,
+            chat_mode,
+            bypass_permissions,
             created_at,
             updated_at,
             messages,
@@ -1891,6 +1928,37 @@ impl SessionStore {
             params![run_id, now, session_id],
         )
         .map_err(|e| format!("Failed to update latest completed run id: {}", e))?;
+        Ok(())
+    }
+
+    pub fn set_chat_mode(
+        &self,
+        session_id: &str,
+        chat_mode: Option<crate::agent::chat_mode::ChatMode>,
+    ) -> Result<(), String> {
+        let now = Self::now_ts();
+        let stored = chat_mode.map(|mode| mode.as_str());
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE sessions SET chat_mode = ?1, updated_at = ?2 WHERE id = ?3",
+            params![stored, now, session_id],
+        )
+        .map_err(|e| format!("Failed to update chat mode: {}", e))?;
+        Ok(())
+    }
+
+    pub fn set_bypass_permissions(
+        &self,
+        session_id: &str,
+        bypass: Option<bool>,
+    ) -> Result<(), String> {
+        let now = Self::now_ts();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE sessions SET bypass_permissions = ?1, updated_at = ?2 WHERE id = ?3",
+            params![bypass, now, session_id],
+        )
+        .map_err(|e| format!("Failed to update bypass permissions: {}", e))?;
         Ok(())
     }
 
@@ -3634,6 +3702,10 @@ mod tests {
         assert!(SessionStore::table_has_column(&conn, "messages", "prompt_suffix").unwrap());
         assert!(SessionStore::table_has_column(&conn, "messages", "asset_refs").unwrap());
         assert!(SessionStore::table_has_column(&conn, "messages", "include_in_prompt").unwrap());
+        assert!(SessionStore::table_has_column(&conn, "sessions", "chat_mode").unwrap());
+        assert!(
+            SessionStore::table_has_column(&conn, "sessions", "bypass_permissions").unwrap()
+        );
         assert!(
             SessionStore::table_has_column(&conn, "token_usage", "last_context_tokens").unwrap()
         );
@@ -3665,6 +3737,116 @@ mod tests {
         assert_eq!(version, SessionStore::SCHEMA_VERSION);
         assert!(table_exists(&conn, "session_runs"));
         assert!(table_exists(&conn, "session_events"));
+    }
+
+    #[test]
+    fn v19_database_is_migrated_forward_with_chat_mode_and_bypass_columns() {
+        let dir = tempdir().expect("create temp dir");
+        let db_path = dir.path().join("locus.db");
+        let conn = Connection::open(&db_path).expect("create db");
+
+        // Hand-roll the v19 sessions table (pre-chat_mode/bypass) so the
+        // forward migration sees columns it has to add. Only the columns we
+        // need for this test are populated; other v19 tables can be lazily
+        // re-created via PRAGMA below.
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                parent_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+                workspace_id TEXT,
+                session_type TEXT NOT NULL DEFAULT 'chat',
+                agent_id TEXT,
+                archived_at INTEGER,
+                latest_completed_run_id TEXT,
+                latest_todo_run_id TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+             );
+             CREATE TABLE messages (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                prompt_prefix TEXT,
+                prompt_suffix TEXT,
+                tool_calls TEXT,
+                tool_call_id TEXT,
+                images TEXT,
+                asset_refs TEXT,
+                thinking_content TEXT,
+                thinking_duration INTEGER,
+                thinking_signature TEXT,
+                metadata_json TEXT,
+                include_in_prompt INTEGER NOT NULL DEFAULT 1
+             );
+             CREATE TABLE token_usage (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+                total_input_tokens INTEGER NOT NULL DEFAULT 0,
+                total_output_tokens INTEGER NOT NULL DEFAULT 0,
+                total_cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                total_cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+                total_cost_usd REAL NOT NULL DEFAULT 0,
+                priced_rounds INTEGER NOT NULL DEFAULT 0,
+                last_context_tokens INTEGER NOT NULL DEFAULT 0,
+                last_context_limit INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE todos (
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                priority TEXT NOT NULL DEFAULT 'medium',
+                PRIMARY KEY (session_id, position)
+             );
+             CREATE TABLE session_runs (
+                run_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                status TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                finished_at INTEGER,
+                error_message TEXT
+             );
+             CREATE TABLE session_events (
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                run_id TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (session_id, seq)
+             );
+             PRAGMA user_version = 19;",
+        )
+        .expect("create v19 schema");
+
+        conn.execute(
+            "INSERT INTO sessions (id, title, session_type, created_at, updated_at)
+             VALUES (?1, ?2, 'chat', 100, 100)",
+            params!["legacy-19", "Pre-v20 Session"],
+        )
+        .expect("insert pre-v20 session row");
+        drop(conn);
+
+        let store = SessionStore::new(dir.path()).expect("migrate store");
+
+        let conn = Connection::open(&db_path).expect("reopen db");
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .expect("read schema version");
+        assert_eq!(version, SessionStore::SCHEMA_VERSION);
+        assert!(SessionStore::table_has_column(&conn, "sessions", "chat_mode").unwrap());
+        assert!(
+            SessionStore::table_has_column(&conn, "sessions", "bypass_permissions").unwrap()
+        );
+        drop(conn);
+
+        let detail = store.load_session("legacy-19").expect("load migrated session");
+        assert_eq!(detail.chat_mode, None);
+        assert_eq!(detail.bypass_permissions, None);
     }
 
     #[test]
@@ -4425,6 +4607,76 @@ mod tests {
 
         let detail = store.load_session(&session_id).expect("reload session");
         assert_eq!(detail.latest_completed_run_id, None);
+    }
+
+    #[test]
+    fn session_persists_chat_mode_and_bypass_through_db_round_trip() {
+        use crate::agent::chat_mode::ChatMode;
+
+        let dir = tempdir().expect("create temp dir");
+        let store = SessionStore::new(dir.path()).expect("initialize store");
+        let session_id = store
+            .create_session("Chat Modes", None, None, "chat", None)
+            .expect("create session");
+
+        store
+            .set_chat_mode(&session_id, Some(ChatMode::Plan))
+            .expect("set chat mode");
+        store
+            .set_bypass_permissions(&session_id, Some(false))
+            .expect("set bypass permissions");
+
+        let detail = store.load_session(&session_id).expect("load session");
+        assert_eq!(detail.chat_mode, Some(ChatMode::Plan));
+        assert_eq!(detail.bypass_permissions, Some(false));
+
+        store
+            .set_chat_mode(&session_id, Some(ChatMode::Debug))
+            .expect("update chat mode");
+        store
+            .set_bypass_permissions(&session_id, Some(true))
+            .expect("update bypass permissions");
+
+        let detail = store.load_session(&session_id).expect("reload session");
+        assert_eq!(detail.chat_mode, Some(ChatMode::Debug));
+        assert_eq!(detail.bypass_permissions, Some(true));
+
+        store
+            .set_chat_mode(&session_id, None)
+            .expect("clear chat mode");
+        store
+            .set_bypass_permissions(&session_id, None)
+            .expect("clear bypass permissions");
+
+        let detail = store.load_session(&session_id).expect("reload session");
+        assert_eq!(detail.chat_mode, None);
+        assert_eq!(detail.bypass_permissions, None);
+    }
+
+    #[test]
+    fn legacy_session_row_loads_with_none_chat_mode_and_none_bypass() {
+        let dir = tempdir().expect("create temp dir");
+        let store = SessionStore::new(dir.path()).expect("initialize store");
+
+        // Simulate a pre-v20 row by inserting only the columns that existed
+        // before chat_mode/bypass_permissions were added — the new columns
+        // default to NULL.
+        {
+            let conn = store.conn.lock().expect("lock db");
+            conn.execute(
+                "INSERT INTO sessions (id, title, session_type, created_at, updated_at)
+                 VALUES (?1, ?2, 'chat', 1, 2)",
+                params!["legacy-session", "Legacy Session"],
+            )
+            .expect("insert legacy row");
+        }
+
+        let detail = store
+            .load_session("legacy-session")
+            .expect("load legacy session");
+        assert_eq!(detail.id, "legacy-session");
+        assert_eq!(detail.chat_mode, None);
+        assert_eq!(detail.bypass_permissions, None);
     }
 
     #[test]
