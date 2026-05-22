@@ -66,6 +66,25 @@ namespace Locus
             public string source;
         }
 
+        [Serializable]
+        private class ConsoleEntryRecord
+        {
+            public string level;
+            public string condition;
+            public string stackTrace;
+            public long timestamp;
+        }
+
+        [Serializable]
+        private class ConsoleStateMessage
+        {
+            // Fixed `type` discriminator — matches the Rust dispatcher's
+            // `env.kind == "consoleStateUpdated"` branch.
+            public string type = "consoleStateUpdated";
+            public ConsoleEntryRecord[] entries;
+            public long sessionEpoch;
+        }
+
         public sealed class ScriptGlobals
         {
             private readonly StringBuilder _output = new StringBuilder(256);

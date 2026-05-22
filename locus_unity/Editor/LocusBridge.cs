@@ -162,6 +162,9 @@ namespace Locus
             AssemblyReloadEvents.afterAssemblyReload += OnAfterAssemblyReload;
             CompilationPipeline.compilationFinished += OnCompilationFinished;
             CompilationPipeline.assemblyCompilationFinished += OnAssemblyCompilationFinished;
+            // Console state capture: subscribes to the threaded log feed and
+            // schedules a throttled flush via EditorApplication.update.
+            InitializeConsoleState();
         }
 
         private static void OnQuitting()
@@ -859,6 +862,29 @@ namespace Locus
                 Debug.LogError("[Locus] Failed to serialize envelope: " + ex);
                 return false;
             }
+
+            return await SendRawJsonLineAsync(json);
+        }
+
+        /// <summary>
+        /// Send a pre-serialized JSON object as one newline-terminated line
+        /// to the pipe. Bypasses the `PipeEnvelope` shape so producers of
+        /// custom-shape unsolicited messages (e.g. consoleStateUpdated with
+        /// its `entries[]` array) can flow without forcing every payload to
+        /// fit inside the envelope's flat string fields. The receiver still
+        /// recognizes the message by its top-level `type` field.
+        /// </summary>
+        internal static async Task<bool> SendRawJsonLineAsync(string json)
+        {
+            StreamWriter writer;
+
+            lock (_connectionLock)
+            {
+                writer = _currentWriter;
+            }
+
+            if (writer == null)
+                return false;
 
             await _writeLock.WaitAsync();
             try
