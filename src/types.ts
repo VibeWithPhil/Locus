@@ -196,6 +196,8 @@ export interface SessionDetail {
   sessionType: string;
   parentSessionId: string | null;
   latestCompletedRunId?: string | null;
+  chatMode?: ChatMode | null;
+  bypassPermissions?: boolean | null;
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];
@@ -2593,3 +2595,52 @@ export type AssetPreviewPayload =
       tree: SemanticTreeNode[];
       targets: AssetTargetMeta[];
     };
+
+// ---------------------------------------------------------------------------
+// Chat modes
+// ---------------------------------------------------------------------------
+
+export type ChatMode = "plan" | "research" | "implement" | "debug";
+
+export interface ChatModeMeta {
+  id: ChatMode;
+  labelKey: string;
+  descriptionKey: string;
+  color: string;
+}
+
+export const CHAT_MODES: readonly ChatModeMeta[] = [
+  {
+    id: "plan",
+    labelKey: "chat.mode.plan.label",
+    descriptionKey: "chat.mode.plan.desc",
+    color: "var(--accent-info, #2d6cdf)",
+  },
+  {
+    id: "research",
+    labelKey: "chat.mode.research.label",
+    descriptionKey: "chat.mode.research.desc",
+    color: "var(--accent-violet, #8a5cf6)",
+  },
+  {
+    id: "implement",
+    labelKey: "chat.mode.implement.label",
+    descriptionKey: "chat.mode.implement.desc",
+    color: "var(--accent-success, #16a34a)",
+  },
+  {
+    id: "debug",
+    labelKey: "chat.mode.debug.label",
+    descriptionKey: "chat.mode.debug.desc",
+    color: "var(--accent-warning, #d97706)",
+  },
+] as const;
+
+export function isChatMode(value: unknown): value is ChatMode {
+  return (
+    value === "plan" ||
+    value === "research" ||
+    value === "implement" ||
+    value === "debug"
+  );
+}
