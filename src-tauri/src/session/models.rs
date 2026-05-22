@@ -35,6 +35,10 @@ pub struct SessionDetail {
     pub parent_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_completed_run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_mode: Option<crate::agent::chat_mode::ChatMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass_permissions: Option<bool>,
     pub created_at: i64,
     pub updated_at: i64,
     pub messages: Vec<ChatMessage>,
@@ -345,4 +349,58 @@ pub struct ChatMessage {
     pub knowledge_proposal: Option<KnowledgeProposal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_parts: Option<Vec<AssistantRenderPart>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::chat_mode::ChatMode;
+
+    fn sample_session_for_tests() -> SessionDetail {
+        SessionDetail {
+            id: "session-1".to_string(),
+            title: "Round Trip".to_string(),
+            agent_id: None,
+            session_type: "chat".to_string(),
+            parent_session_id: None,
+            latest_completed_run_id: None,
+            chat_mode: None,
+            bypass_permissions: None,
+            created_at: 10,
+            updated_at: 20,
+            messages: Vec::new(),
+            pending_inputs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn session_round_trips_chat_mode_and_bypass() {
+        let mut session = sample_session_for_tests();
+        session.chat_mode = Some(ChatMode::Plan);
+        session.bypass_permissions = Some(false);
+
+        let json = serde_json::to_string(&session).expect("serialize");
+        let restored: SessionDetail = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(restored.chat_mode, Some(ChatMode::Plan));
+        assert_eq!(restored.bypass_permissions, Some(false));
+    }
+
+    #[test]
+    fn legacy_session_without_fields_deserializes_with_none() {
+        use serde_json::json;
+        let legacy = json!({
+            "id": "legacy-session",
+            "title": "Legacy",
+            "agentId": null,
+            "sessionType": "chat",
+            "parentSessionId": null,
+            "createdAt": 1,
+            "updatedAt": 2,
+            "messages": [],
+        });
+        let session: SessionDetail =
+            serde_json::from_value(legacy).expect("legacy deserialize");
+        assert_eq!(session.chat_mode, None);
+        assert_eq!(session.bypass_permissions, None);
+    }
 }

@@ -1870,6 +1870,8 @@ impl SessionStore {
             session_type,
             parent_session_id,
             latest_completed_run_id,
+            chat_mode: None,
+            bypass_permissions: None,
             created_at,
             updated_at,
             messages,

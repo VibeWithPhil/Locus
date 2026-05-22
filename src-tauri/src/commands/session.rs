@@ -3198,6 +3198,8 @@ mod tests {
             session_type: "chat".to_string(),
             parent_session_id: None,
             latest_completed_run_id: None,
+            chat_mode: None,
+            bypass_permissions: None,
             created_at: 10,
             updated_at: 20,
             messages: vec![ChatMessage {
@@ -3254,6 +3256,8 @@ mod tests {
             session_type: "chat".to_string(),
             parent_session_id: None,
             latest_completed_run_id: None,
+            chat_mode: None,
+            bypass_permissions: None,
             created_at: 10,
             updated_at: 20,
             messages: vec![ChatMessage {
@@ -3308,6 +3312,8 @@ mod tests {
             session_type: "chat".to_string(),
             parent_session_id: None,
             latest_completed_run_id: Some("run-2".to_string()),
+            chat_mode: None,
+            bypass_permissions: None,
             created_at: 10,
             updated_at: 20,
             messages: vec![],
