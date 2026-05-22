@@ -5,7 +5,6 @@
 //! no I/O, easy to unit test.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -86,6 +85,8 @@ const UNITY_RUNTIME_TOOLS: &[&str] = &[
 
 const PLAN_TOOLS: &[&str] = READ_TOOLS;
 
+// RESEARCH_TOOLS = READ_TOOLS + ["web_fetch"].
+// Keep aligned with READ_TOOLS when adding read-only tools.
 const RESEARCH_TOOLS: &[&str] = &[
     "read", "grep", "list", "graph_view",
     "todowrite", "ask_user_question", "task",
@@ -96,6 +97,9 @@ const RESEARCH_TOOLS: &[&str] = &[
     "web_fetch",
 ];
 
+// IMPLEMENT_TOOLS = READ_TOOLS + KNOWLEDGE_MUTATION_TOOLS + SKILL_MUTATION_TOOLS
+//                 + UNITY_RUNTIME_TOOLS + ["web_fetch", "write", "edit", "bash"].
+// Keep aligned with READ_TOOLS when adding read-only tools.
 const IMPLEMENT_TOOLS: &[&str] = &[
     "read", "grep", "list", "graph_view",
     "todowrite", "ask_user_question", "task",
@@ -109,6 +113,8 @@ const IMPLEMENT_TOOLS: &[&str] = &[
     "unity_execute", "unity_run_states", "unity_recompile",
 ];
 
+// DEBUG_TOOLS = READ_TOOLS + ["edit"] + UNITY_RUNTIME_TOOLS.
+// Keep aligned with READ_TOOLS when adding read-only tools.
 const DEBUG_TOOLS: &[&str] = &[
     "read", "grep", "list", "graph_view",
     "todowrite", "ask_user_question", "task",
@@ -131,6 +137,7 @@ const PROMPT_DEBUG: &str = "\n\nYou are in **Debug mode**. Focus on diagnosing l
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn default_is_implement() {
@@ -162,6 +169,9 @@ mod tests {
         for tool in &["write", "edit", "bash", "unity_execute"] {
             assert!(!research.allows(tool));
         }
+        for tool in ChatMode::Plan.allowed_tools() {
+            assert!(research.allows(tool), "Research should allow all Plan tools, missing: {}", tool);
+        }
     }
 
     #[test]
@@ -191,6 +201,9 @@ mod tests {
         assert!(!debug.allows("bash"));
         assert!(!debug.allows("web_fetch"));
         assert!(!debug.allows("knowledge_create"));
+        for tool in ChatMode::Plan.allowed_tools() {
+            assert!(debug.allows(tool), "Debug should allow all Plan tools, missing: {}", tool);
+        }
     }
 
     #[test]
